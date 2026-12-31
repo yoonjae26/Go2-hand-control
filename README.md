@@ -1,65 +1,176 @@
-# go2-hand-control: điều khiển Go2 bằng cử chỉ bàn tay
+# Go2 hand control
 
-Laptop nhận hình từ camera trước của Go2 qua WiFi (WebRTC), nhận dạng bàn tay rồi gửi lệnh `Move` / `StopMove`
-(sport mode).
+Command a Unitree Go2 with hand gestures: step aside, forward, back, turn, sit, stand, follow, stop. The robot sees you
+with its own front camera; a laptop recognises the gesture and sends the command over the Go2 WiFi. No extra sensor is
+needed.
 
-| Cử chỉ (đứng đối diện robot, khoảng 2 m) | Go2 |
+## Authors
+
+- First author: [yoonjae26](https://github.com/yoonjae26)
+- Second author: [kjs0113](https://github.com/kjs0113)
+
+Co-authored-by: kjs0113 <wnstj0113@naver.com>
+
+## What hand control is good for
+
+- **No device in your hand to give a command.** You can reposition the robot while you measure, take notes or carry something. Someone still has to hold the remote for an emergency stop.
+- **Small, exact position changes.** One gesture is one step of about 30 cm, then the robot stops by itself. This suits bringing a camera or sensor to the right spot.
+- **Leading the robot.** The V sign makes it follow you at a distance, without constant steering.
+- **Easy to learn.** The robot steps the way your hand goes, and an open hand means stop.
+- **Works where talking is difficult**, for example in noise, because it does not depend on voice.
+
+Intended uses are a robot that accompanies a sidewalk surveyor, leading the robot to a point that needs inspection, demos
+and human-robot interaction research. These have not been evaluated with users yet.
+
+## System structure
+
+```mermaid
+flowchart TB
+    U["Operator, about 2 m from the robot"]
+    subgraph G1["Go2: seeing"]
+        CAM["Front camera, 14 pictures/s"]
+    end
+    subgraph L["Laptop"]
+        V["vision.py<br/>YOLO11s-pose + MediaPipe Hands"]
+        H["hand_core.py<br/>gestures, steps, following"]
+        C["go2_hand.py<br/>on / off, safety checks, log"]
+        A["avoid.py, go2_link.py<br/>send commands"]
+        V -->|hand position and shape| H
+        H -->|gesture| C
+        C --> A
+    end
+    subgraph G2["Go2: moving"]
+        AV["Obstacle avoidance<br/>obstacles_avoid + L1 LiDAR"]
+        SP["Sport mode<br/>walk, sit, stand"]
+        AV --> SP
+    end
+    U -->|gesture| CAM
+    CAM -->|video over WiFi, WebRTC| V
+    A -->|forward, back, side, turn| AV
+    A -->|sit, stand, stop| SP
+    SP -.->|distance walked| C
+```
+
+### From gesture to movement
+
+```mermaid
+flowchart TD
+    F["New camera picture"] --> P{"Person seen,<br/>hand raised?"}
+    P -->|no| F
+    P -->|yes| S["Hand shape:<br/>closed, open, index finger, V"]
+    S --> O{"Open hand?"}
+    O -->|yes| STOP["STOP<br/>highest priority"]
+    O -->|no| G{"Gesture clear and<br/>held long enough?"}
+    G -->|no| F
+    G -->|yes| B{"Robot already<br/>moving?"}
+    B -->|yes| SKIP["Ignored, written to the log"]
+    B -->|no| A{"Walking command:<br/>avoidance on?"}
+    A -->|cannot be switched on| NO["No movement"]
+    A -->|yes| M["Send the command 10 times/s,<br/>watch the distance"]
+    M --> E["Stop after 30 cm, after 4 s<br/>or when the picture is lost"]
+```
+
+Sit and stand skip the avoidance check. While following, the robot keeps going until it sees an open hand or loses you.
+
+## Gestures
+
+Face the robot, about 2 m away, with your shoulders and hand in the picture.
+
+| Gesture | Go2 |
 |---|---|
-| Khép ngón hoặc nắm tay, giữ yên ~0,3 s (bíp), phớt sang **trái / phải của bạn** | bước 0,3 m sang **phải / trái của Go2** |
-| Chỉ ngón trỏ **lên**, giữ ~0,5 s | tiến 0,3 m về phía bạn (không tiến nếu sẽ gần hơn 1 m) |
-| Chỉ ngón trỏ **xuống** | lùi 0,3 m |
-| Chỉ ngón trỏ **sang ngang** | xoay 30 độ về phía ngón tay chỉ |
-| Hai tay khép, giữ yên (bíp), cùng **hạ xuống** / **đưa lên** | ngồi / đứng |
-| Chữ **V** (trỏ + giữa), giữ ~0,5 s, cách robot tối đa ~2 m | đi theo, giữ khoảng cách lúc ra hiệu (ít nhất 1,5 m) |
-| **Xòe** bàn tay | DỪNG, kết thúc đi theo |
+| Fingers together or a fist, hold still ~0.3 s (beep), swipe to **your left / right** | steps 0.3 m to **its right / left** |
+| Index finger **up**, hold ~0.5 s | steps 0.3 m towards you (not if that would bring it closer than 1 m) |
+| Index finger **down** | steps back 0.3 m |
+| Index finger **sideways** | turns 30 degrees to the side you point to |
+| Both hands closed, hold still (beep), then both **down** / **up** | sits / stands |
+| **V** (index + middle finger), hold ~0.5 s, at most ~2 m away | follows you at the current distance (at least 1.5 m) |
+| **Open** hand, fingers spread | STOP, also ends following |
 
-- Mỗi cử chỉ là một lệnh. Muốn lặp lại: bỏ dấu tay ra rồi làm lại (phớt thì đưa tay về chỗ cũ).
-- Đang di chuyển hoặc đang đi theo thì chỉ nhận lệnh DỪNG. Đang ngồi thì phải ra hiệu đứng trước.
-- Đi theo: robot không đi lùi; mất người thì dừng, quá 2 s thì kết thúc. Khoảng cách ước lượng từ bề rộng vai, sai số chưa đo.
-- Tốc độ bước mặc định 0,4 m/s (`--speed`, tối đa 0,5; phím `+` / `-`). Ở 0,2 m/s robot gần như không bước. Phím `a` `d` `w` `s` thử di chuyển không cần tay.
-- `--invert` đảo trái / phải, `--turn`, `--step`, `--follow-speed` đổi góc, bước và tốc độ đi theo.
+- One gesture is one command. To repeat it, take the sign away first; after a swipe, bring the hand back to the start.
+- While the robot walks or follows, only STOP counts. While it sits, make it stand first.
+- Following: it never walks backwards. It stops when it does not see you and gives up after 2 s.
+- Distance is estimated from the shoulder width; its error has not been measured.
 
-## Cài đặt (Windows, Python 3.12)
+## Installation (Windows, Python 3.12)
 
     python -m venv .venv
     .venv\Scripts\pip install -r requirements.txt
 
-Hai mô hình không nằm trong repo, đặt vào thư mục `models/`:
+The two models are not in the repository. Put them into `models/`:
 
     mkdir models
     curl -L -o models/hand_landmarker.task https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
-    # YOLO11s-pose (Ultralytics, AGPL-3.0): cài ultralytics trong một venv khác rồi xuất
+
+    # YOLO11s-pose (Ultralytics, AGPL-3.0): install ultralytics in another venv, export, then move the .onnx into models/
     yolo export model=yolo11s-pose.pt format=onnx opset=16 imgsz=640 simplify=True
 
-Khóa AES của robot: tạo file `.env` có dòng `GO2_AES_KEY=<32 ký tự hex>` (lấy bằng `unitree-fetch-aes-key`). Không commit file này.
+AES key of the robot: create a file `.env` with the line `GO2_AES_KEY=<32 hex characters>` (get it with
+`unitree-fetch-aes-key`). Never commit this file.
 
-## Chạy (theo thứ tự)
+Person detection runs on the graphics card through `onnxruntime-directml`. Do not install the plain `onnxruntime` package
+next to it, they overwrite each other. At start the program prints `person detection on graphics card ...`; if it prints
+`CPU`, recognition is slower.
 
-    .venv\Scripts\python go2_hand.py --webcam 0     # 1. webcam laptop, robot giả lập
-    .venv\Scripts\python go2_hand.py --dry-run      # 2. camera Go2, không gửi lệnh chuyển động
-    .venv\Scripts\python go2_hand.py                # 3. robot thật
+## Running (in this order)
 
-Bước 2 và 3: nối WiFi Go2, tắt app Unitree Go, bấm `g` để bật. Phím cách = dừng, `x` = thoát.
+    .venv\Scripts\python go2_hand.py --webcam 0     # 1. laptop webcam, simulated robot
+    .venv\Scripts\python go2_hand.py --dry-run      # 2. Go2 camera, no motion command is sent
+    .venv\Scripts\python go2_hand.py                # 3. real robot
 
-## Né vật cản (mặc định bật)
+For 2 and 3, connect the laptop to the Go2 WiFi and close the Unitree Go app (the robot accepts one client).
 
-Dùng dịch vụ `obstacles_avoid` có sẵn của Go2. Bấm `g` thì bật; nếu không bật được, điều khiển bằng tay không khởi động.
+| Key | |
+|---|---|
+| `g` | hand control on / off (off at start) |
+| space | stop and off |
+| `d` `a` `w` `s` | one step to the robot's right / left / forward / back, without a gesture |
+| `+` `-` | step speed, 0.2 to 0.5 m/s |
+| `x` | quit |
 
-- Robot **dừng trước vật cản**, không tự đi vòng. Khi đi theo mà bị chặn 3 s thì báo BLOCKED, 15 s thì thôi đi theo.
-- **Khi đang bật (`g`), cần gạt của tay cầm không lái được robot.** Bấm `g`, phím cách hoặc `x` để trả lại.
-- Nếu chương trình bị tắt ngang hoặc mất WiFi mà cần gạt không ăn: `go2_hand.py --release`.
-- `--no-avoid` chạy không né vật cản. `--dry-run` chỉ hỏi trạng thái, không đổi gì trên robot.
+Useful options: `--speed` (default 0.4 m/s; at 0.2 the robot hardly moved), `--step`, `--turn`, `--follow-speed`, and
+`--invert` to swap left and right.
 
-Kiểm tra lần đầu trên robot, theo thứ tự:
-1. `--dry-run`, bấm `g`: phải thấy "obstacle avoidance answers".
-2. Chạy thật, bấm `g`, robot đứng yên: thử L2+B trên tay cầm có làm robot nằm xuống không.
-3. Chạy với `--step 0.6`, đặt thùng giấy rỗng, lớn, cách sườn phải robot 0,4 m rồi phớt tay sang trái. Robot phải dừng trước thùng (báo "time limit (blocked?)"); nếu chạm thùng thì né vật cản không hoạt động ở hướng đó.
-4. Làm lại với bên trái, phía trước và phía sau, rồi mới thử chữ V.
+## Obstacle avoidance and safety
 
-## File
-- `hand_core.py`: cử chỉ, một bước di chuyển, đi theo (thuần logic), ngưỡng nằm trong `HandParams`
-- `vision.py`: YOLO-pose + MediaPipe Hands; `go2_hand.py`: chương trình chính
-- `go2_link.py`: khóa AES, lệnh Sport API; `yolo_trt.py`: chạy mô hình YOLO
-- `avoid.py`: né vật cản của Go2 qua WebRTC
-- `python -m pytest -q`: test; `check_false.py <clip...>`: đếm lệnh nhầm trên video người không ra lệnh
-- Tìm người chạy trên card đồ họa qua `onnxruntime-directml` (RTX 3060: 10 ms, CPU: 73 ms). Đừng cài thêm gói `onnxruntime` thường vào `.venv`: hai gói ghi đè nhau. Lúc mở, chương trình in "person detection on graphics card ..."; nếu in "CPU" thì nhận diện sẽ chậm.
+The program uses the Go2's own `obstacles_avoid` service. It is switched on with `g`; if that fails, hand control does not
+start.
+
+- It is meant to **stop the robot in front of an obstacle**; it does not walk around it. If the robot is blocked while following, the program reports BLOCKED after 3 s and gives up after 15 s.
+- **While hand control is on, the sticks of the remote do not steer.** `g`, space or `x` give them back.
+- If the program crashed and the sticks do not work: `go2_hand.py --release`.
+- `--no-avoid` runs without avoidance.
+
+Check this first, in an open space, with someone holding the remote:
+
+1. `--dry-run`, press `g`: it must say "obstacle avoidance answers".
+2. Real run, press `g`, robot standing still: does L2+B on the remote make it lie down? If not, do not continue.
+3. Run with `--step 0.6`, put a large empty box 0.4 m from the robot's right side and press `d`. It must stop before the box.
+4. Repeat for the left, front and back, and only then try the V sign.
+
+## Measurements
+
+One Go2 EDU, indoors, laptop with an RTX 3060, 2026-12-31:
+
+| | |
+|---|---|
+| Analysing one picture | about 53 ms |
+| Gesture recognised to command sent | about 10 ms |
+| Command to first movement (0.4 m/s) | 0.3 - 0.7 s |
+| One completed 30 cm step (0.4 m/s) | 1.3 - 1.9 s, 27 - 29 cm walked |
+| False commands on 480 pictures of passers-by | 0 |
+| Following a person | worked, longest run about 52 s |
+
+## Limits
+
+- The recognition rate has not been measured. Swipes that are too short, or made without holding still first, are missed.
+- Tried with one person, indoors. Not tried outdoors, at night or among many people.
+- Some steps did not reach the full distance within 4 s; the cause is not known.
+- **Not verified yet:** that the robot stops in front of obstacles with this program, and that L2+B works while hand control is on.
+- Low, thin or glass objects, kerbs and holes may not be seen.
+
+## Files
+
+- `go2_hand.py`: main program; `hand_core.py`: gestures, steps and following (thresholds in `HandParams`)
+- `vision.py`: YOLO-pose + MediaPipe Hands; `yolo_trt.py`: runs the YOLO model
+- `avoid.py`: obstacle avoidance of the Go2; `go2_link.py`: AES key and Sport API calls
+- `python -m pytest -q`: tests; `check_false.py <clip...>`: counts false commands on videos of people who give none
