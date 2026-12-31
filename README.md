@@ -37,22 +37,7 @@ and human-robot interaction research. These have not been evaluated with users y
 
 ### From gesture to movement
 
-```mermaid
-flowchart TD
-    F["New camera picture"] --> P{"Person seen,<br/>hand raised?"}
-    P -->|no| F
-    P -->|yes| S["Hand shape:<br/>closed, open, index finger, V"]
-    S --> O{"Open hand?"}
-    O -->|yes| STOP["STOP<br/>highest priority"]
-    O -->|no| G{"Gesture clear and<br/>held long enough?"}
-    G -->|no| F
-    G -->|yes| B{"Robot already<br/>moving?"}
-    B -->|yes| SKIP["Ignored, written to the log"]
-    B -->|no| A{"Walking command:<br/>avoidance on?"}
-    A -->|cannot be switched on| NO["No movement"]
-    A -->|yes| M["Send the command 10 times/s,<br/>watch the distance"]
-    M --> E["Stop after 30 cm, after 4 s<br/>or when the picture is lost"]
-```
+![Decision flow from a camera picture to a movement](docs/gesture_flow.svg)
 
 Sit and stand skip the avoidance check. While following, the robot keeps going until it sees an open hand or loses you.
 
@@ -159,4 +144,4 @@ One Go2 EDU, indoors, laptop with an RTX 3060, 2026-12-31:
 - `avoid.py`: obstacle avoidance of the Go2; `go2_link.py`: AES key and Sport API calls
 - `python -m pytest -q`: tests; `check_false.py <clip...>`: counts false commands on videos of people who give none
 
-Icons in the figure: [Tabler Icons](https://tabler.io/icons), MIT License.
+Icons in the figures: [Tabler Icons](https://tabler.io/icons), MIT License.
