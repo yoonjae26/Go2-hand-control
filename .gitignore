@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+.pytest_cache/
+logs/
+.env
+env_path.txt
+aes_key.txt
+*.onnx
+*.pt
+*.task
+*.mp4
