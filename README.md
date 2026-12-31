@@ -24,32 +24,16 @@ and human-robot interaction research. These have not been evaluated with users y
 
 ## System structure
 
-```mermaid
-flowchart TB
-    U["Operator, about 2 m from the robot"]
-    subgraph G1["Go2: seeing"]
-        CAM["Front camera, 14 pictures/s"]
-    end
-    subgraph L["Laptop"]
-        V["vision.py<br/>YOLO11s-pose + MediaPipe Hands"]
-        H["hand_core.py<br/>gestures, steps, following"]
-        C["go2_hand.py<br/>on / off, safety checks, log"]
-        A["avoid.py, go2_link.py<br/>send commands"]
-        V -->|hand position and shape| H
-        H -->|gesture| C
-        C --> A
-    end
-    subgraph G2["Go2: moving"]
-        AV["Obstacle avoidance<br/>obstacles_avoid + L1 LiDAR"]
-        SP["Sport mode<br/>walk, sit, stand"]
-        AV --> SP
-    end
-    U -->|gesture| CAM
-    CAM -->|video over WiFi, WebRTC| V
-    A -->|forward, back, side, turn| AV
-    A -->|sit, stand, stop| SP
-    SP -.->|distance walked| C
-```
+![System architecture in six layers](docs/architecture.svg)
+
+| Layer | Runs on | What it does |
+|---|---|---|
+| 1. Operator | person | shows a gesture about 2 m in front of the robot |
+| 2. Sensing | Go2 | front camera, video over WiFi |
+| 3. Perception | laptop | finds the person, the arms and the shape of the hand |
+| 4. Decision | laptop | turns the hand movement into one command and checks that it may run |
+| 5. Commands | laptop | sends walking commands through the avoidance service, sit / stand / stop directly |
+| 6. Motion | Go2 | walks and reports the distance, so that a step ends after 30 cm |
 
 ### From gesture to movement
 
@@ -174,3 +158,5 @@ One Go2 EDU, indoors, laptop with an RTX 3060, 2026-12-31:
 - `vision.py`: YOLO-pose + MediaPipe Hands; `yolo_trt.py`: runs the YOLO model
 - `avoid.py`: obstacle avoidance of the Go2; `go2_link.py`: AES key and Sport API calls
 - `python -m pytest -q`: tests; `check_false.py <clip...>`: counts false commands on videos of people who give none
+
+Icons in the figure: [Tabler Icons](https://tabler.io/icons), MIT License.
